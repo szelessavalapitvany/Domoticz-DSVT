@@ -11562,7 +11562,7 @@ class BasePlugin:
 
 		Domoticz.Debug(f"HMV priority: level={level}, check={check}, dhw_time_run={self.dhw_time_run}, requested={switch}, command={command}")
 
-		if command == "On" and not self.dhw_time_run and check:
+		if command == "On" and self.device_dhw_max_time > 0 and not self.dhw_time_run and check:
 			Domoticz.Debug('OFF due to DHW priority | HMV-prioritás miatt kikapcsolva')
 			command = "Off"
 
@@ -11600,7 +11600,7 @@ class BasePlugin:
 			# Heating–cooling plus buffer: F, H or P | Fűtés–hűtés és puffer: F, H vagy P
 			check = self.f2works or self.h2works or self.p2works
 
-		if command == "On" and not self.dhw_time_run and check:
+		if command == "On" and self.device_dhw_max_time > 0 and not self.dhw_time_run and check:
 			Domoticz.Debug('Secondary switch OFF due to DHW priority | Másodlagos kapcsoló kikapcsolva HMV-prioritás miatt')
 			command = "Off"
 
