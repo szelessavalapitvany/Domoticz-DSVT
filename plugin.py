@@ -2256,6 +2256,12 @@ class BasePlugin:
 		for sensor in itertools.chain(self.Zone_TempSensors_1, self.Zone_TempSensors_2, self.Zone_TempSensors_3, self.Zone_TempSensors_4, self.Zone_TempSensors_5, self.Zone_TempSensors_6, self.KulsoTempSensors):
 			self.ActiveSensors[sensor] = True
 
+		# Initialize heating mode state | Fűtési üzemmód állapotának inicializálása
+		if Devices[1].sValue in ("50", "80"):
+			self.F_last_mode_state = 1
+		else:
+			self.F_last_mode_state = 0
+
 		self.parameter_change()
 
 
@@ -2269,8 +2275,21 @@ class BasePlugin:
 		nvalue = 1 if Level > 0 else 0
 		svalue = str(Level)
 
-		Devices[Unit].Update(nValue=nvalue, sValue=svalue)
+		# Reset mode state when operating mode changes | Állapot alaphelyzetbe állítása üzemmódváltáskor
+		if Devices[Unit].sValue != svalue:
+			if Unit == 1:
+				if svalue in ("50", "80"):
+					self.F_last_mode_state = 1
+				else:
+					self.F_last_mode_state = 0
 
+			if Unit == 13:
+				self.D_last_mode_state = 0
+
+			if Unit in (58, 104, 224):
+				self.P_last_mode_state = 0
+
+		Devices[Unit].Update(nValue=nvalue, sValue=svalue)
 		if Unit in (12, 29) :
 			saveUserVar(self)
 
@@ -2279,7 +2298,7 @@ class BasePlugin:
 		else:
 			self.setVarDhwTimer = False
 
-		if Unit in (3, 7, 18, 14, 30, 31, 76, 15, 16, 17, 21, 22, 35, 36, 37, 4, 5, 8, 9, 39, 40, 41,  43, 45, 47, 49, 51, 53, 55, 64, 67, 61, 62, 59, 60, 70, 71, 72, 73, 63, 75, 77, 79, 80, 81, 82, 90, 92, 93, 94, 96, 100, 102, 103, 105, 106, 107, 108, 109, 110, 111, 112, 115, 116, 117, 118, 119, 120, 121, 122, 155, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209) :
+		if Unit in (3, 7, 18, 14, 30, 31, 76, 15, 16, 17, 21, 22, 35, 36, 37, 4, 5, 8, 9, 39, 40, 41,  43, 45, 47, 49, 51, 53, 55, 64, 67, 61, 62, 59, 60, 70, 71, 72, 73, 63, 75, 77, 79, 80, 81, 82, 90, 92, 93, 94, 96, 100, 102, 103, 105, 106, 107, 108, 109, 110, 111, 112, 115, 116, 117, 118, 119, 120, 121, 122, 155, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 221, 222, 223) :
 			Domoticz.Debug(f"Unit change detected: {Unit} | Egységváltozás észlelve: {Unit}")
 			Domoticz.Debug("Unit changed; calling self.onHeartbeat | Egységváltozás; a self.onHeartbeat hívása")
 			self.nextcalc = datetime.now()
@@ -4891,43 +4910,33 @@ class BasePlugin:
 
 				# Switching mode: outdoor dew point | Váltó mód: külső harmatpont
 				elif Devices[13].sValue == "50" and not Devices[13].TimedOut:
-					Domoticz.Debug("Switching mode based on outdoor dew point (DHW, with hysteresis, unmodified) | Váltó üzemmód külső harmatpont alapján (HMV, hiszterézissel, módosítás nélkül)")
+					Domoticz.Debug("DHW switching mode based on outdoor dew point | HMV váltó mód külső harmatpont alapján")
 
-					# Only dew point + compensation + hysteresis matter | Csak dewpoint + kompenzáció + hiszterézis számít
-					Tcorr = self.outtemp + dhw_dualkomp
-
-					upper_limit = Tcorr - dhw_hysteresis     # Dew point >= upper_limit → danger → mode 1 | harmatpont >= upper_limit → veszély → 1
-					lower_limit = Tcorr + dhw_hysteresis     # Dew point <= lower_limit → very dry → mode 2 | harmatpont <= lower_limit → nagyon száraz → 2
+					# Corrected dew point | Korrigált harmatpont
+					lower_limit = min(0.0, self.outdewpoint) + dhw_dualkomp
+					upper_limit = lower_limit + dhw_hysteresis
 
 					Domoticz.Debug(
-						(f'DHW mode 50 dew-point check: outside temperature={self.outtemp:.1f}, dew point={self.outdewpoint:.1f}, correction={Tcorr:.1f}, lower={lower_limit:.1f}, upper={upper_limit:.1f}' + " | " + (f"HMV 50-es mód harmatpont-ellenőrzése: külső hőmérséklet={self.outtemp:.1f}, "
-						f"harmatpont={self.outdewpoint:.1f}, korrekció={Tcorr:.1f}, "
-						f"alsó határ={lower_limit:.1f}, felső határ={upper_limit:.1f}"))
+						f"DHW mode 50: outdoor={self.outtemp:.1f}, dewpoint={self.outdewpoint:.1f}, "
+						f"compensation={dhw_dualkomp:.1f}, lower={lower_limit:.1f}, upper={upper_limit:.1f} | "
+						f"HMV 50: külső={self.outtemp:.1f}, harmatpont={self.outdewpoint:.1f}, "
+						f"kompenzáció={dhw_dualkomp:.1f}, alsó={lower_limit:.1f}, felső={upper_limit:.1f}"
 					)
 
-					# Decide based only on dew point | --- Csak harmatpont alapján döntünk ---
-					# High dew point → mode 1 (safety mode) | Harmatpont magas → 1 (biztonsági üzem)
-					if self.outdewpoint >= upper_limit:
-						Domoticz.Debug(
-							(f'Dew point {self.outdewpoint:.1f} >= upper limit {upper_limit:.1f} → dhw_1' + " | " + (f"Harmatpont {self.outdewpoint:.1f} >= felső határ {upper_limit:.1f} → dhw_1"))
-						)
-						self.D_last_mode_state = 0
-
-					# Low dew point → mode 2 (favorable conditions) | Harmatpont alacsony → 2 (jó körülmények)
-					elif self.outdewpoint <= lower_limit:
-						Domoticz.Debug(
-							(f'Dew point {self.outdewpoint:.1f} <= lower limit {lower_limit:.1f} → dhw_2' + " | " + (f"Harmatpont {self.outdewpoint:.1f} <= alsó határ {lower_limit:.1f} → dhw_2"))
-						)
+					# Secondary device | Másodlagos eszköz
+					if self.outtemp < lower_limit:
 						self.D_last_mode_state = 1
 
-					# Hysteresis band | Hiszterézis sáv
-					else:
-						Domoticz.Debug(
-							(f'Dew point {self.outdewpoint:.1f} is within the hysteresis band ({lower_limit:.1f}–{upper_limit:.1f}); maintaining mode: {self.D_last_mode_state}' + " | " + (f"Harmatpont {self.outdewpoint:.1f} a hiszterézis tartományban "
-							f"({lower_limit:.1f}–{upper_limit:.1f}) → tartjuk: {self.D_last_mode_state}"))
-						)
+					# Primary device | Elsődleges eszköz
+					elif self.outtemp > upper_limit:
+						self.D_last_mode_state = 0
 
-					# Execution | --- Végrehajtás ---
+					# Retain state within hysteresis band | Állapot megtartása a hiszterézissávban
+					Domoticz.Debug(
+						f"DHW selected mode: {self.D_last_mode_state} | "
+						f"HMV kiválasztott mód: {self.D_last_mode_state}"
+					)
+
 					if self.D_last_mode_state == 0:
 						self.dhw_1()
 					else:
@@ -4979,8 +4988,8 @@ class BasePlugin:
 					if self.D_last_mode_state == 0:
 						self.dhw_1()
 					else:
-						self.dhw_1()
-						self.dhw_2()
+						self.dhw_1(dual=True)
+						self.dhw_2(dual=True)
 
 				# Dual mode: outdoor temperature | Dual mód: külső hőmérséklet
 				elif Devices[13].sValue == "70" and not Devices[13].TimedOut:
@@ -5024,155 +5033,129 @@ class BasePlugin:
 					if self.D_last_mode_state == 0:
 						self.dhw_1()
 					else:
-						self.dhw_1()
-						self.dhw_2()
+						self.dhw_1(dual=True)
+						self.dhw_2(dual=True)
 
 				# Dual mode: outdoor dew point | Dual mód: külső harmatpont
 				elif Devices[13].sValue == "80" and not Devices[13].TimedOut:
-					Domoticz.Debug(('Dual mode based on outdoor dew point (DHW)' + " | " + ("Dual mód külső harmatpont alapján (HMV)!")))
+					Domoticz.Debug("DHW dual mode based on outdoor dew point | HMV Dual mód külső harmatpont alapján")
 
-					# Only dew point + compensation + hysteresis matter | Csak dewpoint + kompenzáció + hiszterézis számít
-					Tcorr = self.outtemp + dhw_dualkomp
-
-					upper_limit = Tcorr - dhw_hysteresis     # Dew point >= upper_limit → danger → mode 1 | harmatpont >= upper_limit → veszély → 1
-					lower_limit = Tcorr + dhw_hysteresis     # Dew point <= lower_limit → very dry → mode 2 | harmatpont <= lower_limit → nagyon száraz → 2
+					# Corrected dew point | Korrigált harmatpont
+					lower_limit = min(0.0, self.outdewpoint) + dhw_dualkomp
+					upper_limit = lower_limit + dhw_hysteresis
 
 					Domoticz.Debug(
-						(f'DHW mode 50 dew-point check: outside temperature={self.outtemp:.1f}, dew point={self.outdewpoint:.1f}, correction={Tcorr:.1f}, lower={lower_limit:.1f}, upper={upper_limit:.1f}' + " | " + (f"HMV 50-es mód harmatpont-ellenőrzése: külső hőmérséklet={self.outtemp:.1f}, "
-						f"harmatpont={self.outdewpoint:.1f}, korrekció={Tcorr:.1f}, "
-						f"alsó határ={lower_limit:.1f}, felső határ={upper_limit:.1f}"))
+						f"DHW mode 80: outdoor={self.outtemp:.1f}, dewpoint={self.outdewpoint:.1f}, "
+						f"compensation={dhw_dualkomp:.1f}, lower={lower_limit:.1f}, upper={upper_limit:.1f} | "
+						f"HMV 80: külső={self.outtemp:.1f}, harmatpont={self.outdewpoint:.1f}, "
+						f"kompenzáció={dhw_dualkomp:.1f}, alsó={lower_limit:.1f}, felső={upper_limit:.1f}"
 					)
 
-					# Decide based only on dew point | --- Csak harmatpont alapján döntünk ---
-					# High dew point → mode 1 (safety mode) | Harmatpont magas → 1 (biztonsági üzem)
-					if self.outdewpoint >= upper_limit:
-						Domoticz.Debug(
-							(f'Dew point {self.outdewpoint:.1f} >= upper limit {upper_limit:.1f} → dhw_1' + " | " + (f"Harmatpont {self.outdewpoint:.1f} >= felső határ {upper_limit:.1f} → dhw_1"))
-						)
-						self.D_last_mode_state = 0
-
-					# Low dew point → mode 2 (favorable conditions) | Harmatpont alacsony → 2 (jó körülmények)
-					elif self.outdewpoint <= lower_limit:
-						Domoticz.Debug(
-							(f'Dew point {self.outdewpoint:.1f} <= lower limit {lower_limit:.1f} → dual mode' + " | " + (f"Harmatpont {self.outdewpoint:.1f} <= alsó határ {lower_limit:.1f} → dual"))
-						)
+					# Dual mode | Mindkét eszköz
+					if self.outtemp < lower_limit:
 						self.D_last_mode_state = 1
 
-					# Hysteresis band | Hiszterézis sáv
-					else:
-						Domoticz.Debug(
-							(f'Dew point {self.outdewpoint:.1f} is within the hysteresis band ({lower_limit:.1f}–{upper_limit:.1f}); maintaining mode: {self.D_last_mode_state}' + " | " + (f"Harmatpont {self.outdewpoint:.1f} a hiszterézis tartományban "
-							f"({lower_limit:.1f}–{upper_limit:.1f}) → tartjuk: {self.D_last_mode_state}"))
-						)
+					# Primary device | Elsődleges eszköz
+					elif self.outtemp > upper_limit:
+						self.D_last_mode_state = 0
 
-					# Execution | --- VÉGREHAJTÁS ---
+					# Retain state within hysteresis band | Állapot megtartása a hiszterézissávban
+					Domoticz.Debug(
+						f"DHW selected mode: {self.D_last_mode_state} | "
+						f"HMV kiválasztott mód: {self.D_last_mode_state}"
+					)
+
 					if self.D_last_mode_state == 0:
 						self.dhw_1()
 					else:
-						self.dhw_1()
-						self.dhw_2()
+						self.dhw_1(dual=True)
+						self.dhw_2(dual=True)
 
-				# Saver mode: temperature + outdoor temperature | Saver mód: hőmérséklet + külsőhőmérséklet
+				# Saver mode: tank temperature + outdoor temperature | Saver mód: tartályhőmérséklet + külső hőmérséklet
 				elif Devices[13].sValue == "90" and not Devices[13].TimedOut:
-					Domoticz.Debug(('Saver mode based on tank temperature and outdoor temperature (DHW)' + " | " + ("Saver mód tartályhőmérséklet + külső hőmérséklet alapján (HMV)!")))
+					Domoticz.Debug("Saver mode based on tank temperature and outdoor temperature (DHW) | Saver mód tartályhőmérséklet és külső hőmérséklet alapján (HMV)")
 
-					# Tank hysteresis thresholds | --- Tartály hiszterézis határok ---
-					t_lower = self.M_celhomerseklet - dhw_diff - dhw_hysteresis	# Below this → cold → mode 2 requested | ez alatt → hideg → igény a 2-es módra
-					t_upper = self.M_celhomerseklet - dhw_diff + dhw_hysteresis	# Above this → warm enough → mode 1 | ez felett → elég meleg → 1-es mód
+					# Tank temperature thresholds | Tartályhőmérséklet határok
+					t_lower = self.M_celhomerseklet - dhw_diff - dhw_hysteresis
+					t_upper = self.M_celhomerseklet - dhw_diff + dhw_hysteresis
 
-					# Outdoor temperature hysteresis thresholds | --- Külső hőmérséklet hiszterézis határok ---
-					o_lower = dhw_limit - dhw_hysteresis	# Below this → cold outdoors → mode 2 permitted | ez alatt → kint is hideg → engedi 2-es módot
-					o_upper = dhw_limit + dhw_hysteresis	# Above this → too warm outdoors → return to mode 1 | ez felett → kint túl meleg → vissza 1-esre
+					# Outdoor temperature thresholds | Külső hőmérsékleti határok
+					o_lower = dhw_limit - dhw_hysteresis
+					o_upper = dhw_limit + dhw_hysteresis
 
-					Domoticz.Debug(
-						(f'DEBUG: tank={self.TartalyAktual:.1f}, tank lower={t_lower:.1f}, tank upper={t_upper:.1f}, outside temperature={self.outtemp:.1f}, outdoor lower={o_lower:.1f}, outdoor upper={o_upper:.1f}' + " | " + (f"DEBUG: Tartaly={self.TartalyAktual:.1f}, "
-						f"t_lower={t_lower:.1f}, t_upper={t_upper:.1f}, "
-						f"outtemp={self.outtemp:.1f}, o_lower={o_lower:.1f}, o_upper={o_upper:.1f}"))
-					)
+					# 0 = primary, 1 = dual, 2 = secondary
+					# 0 = elsődleges, 1 = mindkettő, 2 = másodlagos
 
-					# Determine operating mode | --- Üzemmód meghatározása ---
-					# 0 = dhw_1 (normal) | 0 = dhw_1 (normál)
-					# 1 = dhw_2 (saver + auxiliary) | 1 = dhw_2 (takarékos + kiegészítő)
+					if self.outtemp < o_lower:
+						self.D_last_mode_state = 2
+						Domoticz.Debug("Outdoor temperature too low: secondary device only | Alacsony külső hőmérséklet: csak másodlagos eszköz")
 
-					# Conditions for mode 2: tank cold AND outdoor conditions permit | Feltételek a 2-es módra: tartály hideg ÉS kint engedi
-					if self.TartalyAktual < t_lower and self.outtemp < o_lower:
-						Domoticz.Debug(
-							(f'Tank cold ({self.TartalyAktual:.1f} < {t_lower:.1f}) AND outside cold ({self.outtemp:.1f} < {o_lower:.1f}) → dhw_2' + " | " + (f"Tartály hideg ({self.TartalyAktual:.1f} < {t_lower:.1f}) "
-							f"ÉS kint hideg ({self.outtemp:.1f} < {o_lower:.1f}) → dhw_2"))
-						)
-						self.D_last_mode_state = 1
+					elif self.D_last_mode_state == 2 and self.outtemp <= o_upper:
+						Domoticz.Debug("Outdoor hysteresis: secondary device only | Külső hiszterézis: csak másodlagos eszköz")
 
-					# Condition to revert → tank sufficiently warm (outdoor temperature ignored) | Feltétel a visszaállásra → elég meleg tartály (külsőt ilyenkor nem vesszük figyelembe)
-					elif self.TartalyAktual > t_upper:
-						Domoticz.Debug(
-							(f'Tank sufficiently warm ({self.TartalyAktual:.1f} > {t_upper:.1f}) → dhw_1' + " | " + (f"Tartály elég meleg ({self.TartalyAktual:.1f} > {t_upper:.1f}) → dhw_1"))
-						)
-						self.D_last_mode_state = 0
-
-					# Hysteresis range → NO switching | Hiszterézis tartomány → NINCS váltás
 					else:
-						Domoticz.Debug(
-							(f'Within hysteresis band → maintaining mode: {self.D_last_mode_state}' + " | " + (f"Hiszterézis tartományban → tartjuk: {self.D_last_mode_state}"))
-						)
+						if self.TartalyAktual < t_lower:
+							self.D_last_mode_state = 1
+							Domoticz.Debug("Tank temperature low: both devices | Alacsony tartályhőmérséklet: mindkét eszköz")
 
-					# Execution | --- VÉGREHAJTÁS ---
+						elif self.TartalyAktual > t_upper or self.D_last_mode_state == 2:
+							self.D_last_mode_state = 0
+							Domoticz.Debug("Primary device only | Csak elsődleges eszköz")
+
+					# Execution | Végrehajtás
 					if self.D_last_mode_state == 0:
 						self.dhw_1()
+
+					elif self.D_last_mode_state == 1:
+						self.dhw_1(dual=True)
+						self.dhw_2(dual=True)
+
 					else:
 						self.dhw_2()
 
-				# Saver mode: hőmérséklet + outdoor dew point | Saver mód: hőmérséklet + külső harmatpont
+				# Saver mode: tank temperature + outdoor dew point | Saver mód: tartályhőmérséklet + külső harmatpont
 				elif Devices[13].sValue == "100" and not Devices[13].TimedOut:
-					Domoticz.Debug(('Saver mode (DHW): switch if source 1 would freeze due to dew-point conditions' + " | " + ("Saver mód (HMV): váltás, ha az 1-es lefagyna a harmattól!")))
+					Domoticz.Debug("Saver mode based on tank temperature and outdoor dew point (DHW) | Saver mód tartályhőmérséklet és külső harmatpont alapján (HMV)")
 
-					# Adjusted outdoor temperature | --- Korrigált külső hőmérséklet ---
-					Tcorr = self.outtemp + dhw_dualkomp
+					# Tank temperature thresholds | Tartályhőmérséklet határok
+					t_lower = self.M_celhomerseklet - dhw_diff - dhw_hysteresis
+					t_upper = self.M_celhomerseklet - dhw_diff + dhw_hysteresis
 
-					# Dew point hysteresis thresholds | --- Harmatpont hiszterézis határok ---
-					# Freezing risk occurs when dewpoint ≥ Tcorr | fagyveszély akkor van, ha dewpoint ≥ Tcorr
-					upper_limit = Tcorr			# Above this → danger → switch to mode 2 | fölötte → veszély → 2-re váltás
-					lower_limit = Tcorr - dhw_hysteresis	# Below this → safe → return to mode 1 | alatta → biztonság → vissza 1-re
+					# Icing thresholds | Jegesedési határok
+					o_lower = min(0.0, self.outdewpoint) + dhw_dualkomp
+					o_upper = o_lower + dhw_hysteresis
 
-					Domoticz.Debug(
-						(f'DEBUG: dew point={self.outdewpoint:.1f}, correction={Tcorr:.1f}, lower={lower_limit:.1f}, upper={upper_limit:.1f}' + " | " + (f"DEBUG: harmatpont={self.outdewpoint:.1f}, korrekció={Tcorr:.1f}, "
-						f"alsó határ={lower_limit:.1f}, felső határ={upper_limit:.1f}"))
-					)
+					# 0 = primary, 1 = dual, 2 = secondary
+					# 0 = elsődleges, 1 = mindkettő, 2 = másodlagos
 
-					# Operating mode state | --- Üzemmód állapota ---
-					# 0 = dhw_1 (base) | 0 = dhw_1 (alap)
-					# 1 = dhw_2 (safety / auxiliary) | 1 = dhw_2 (biztonsági / kiegészítő)
-					# THE ONLY REASON TO SWITCH: mode 1 would freeze! | A VÁLTÁS EGYETLEN OKA: az 1-es lefagyna!
+					if self.outtemp <= o_lower:
+						self.D_last_mode_state = 2
+						Domoticz.Debug("Icing risk: secondary device only | Jegesedési kockázat: csak másodlagos eszköz")
 
-					# → Freezing risk: mode 1 is NOT safe → must switch to mode 2 | → Fagyveszély: az 1-es üzem NEM biztonságos → kötelező váltás 2-re
-					if self.outdewpoint >= upper_limit:
-						Domoticz.Debug(
-							(f'Dew point {self.outdewpoint:.1f} >= critical limit {upper_limit:.1f} → source 1 would freeze → dhw_2' + " | " + (f"Harmatpont {self.outdewpoint:.1f} >= kritikus határ {upper_limit:.1f} → "
-							f"1-es lefagyna → dhw_2"))
-						)
-						self.D_last_mode_state = 1
+					elif self.D_last_mode_state == 2 and self.outtemp <= o_upper:
+						Domoticz.Debug("Outdoor hysteresis: secondary device only | Külső hiszterézis: csak másodlagos eszköz")
 
-					# → Safe: mode 1 can be used again → return to mode 1 | → Biztonság: az 1-es üzem újra használható → vissza 1-re
-					elif self.outdewpoint <= lower_limit:
-						Domoticz.Debug(
-							(f'Dew point {self.outdewpoint:.1f} <= safety limit {lower_limit:.1f} → source 1 safe again → dhw_1' + " | " + (f"Harmatpont {self.outdewpoint:.1f} <= biztonsági határ {lower_limit:.1f} → "
-							f"1-es újra biztonságos → dhw_1"))
-						)
-						self.D_last_mode_state = 0
-
-					# → Hysteresis range | → Hiszterézis tartomány
 					else:
-						Domoticz.Debug(
-							(f'Dew point {self.outdewpoint:.1f} within {lower_limit:.1f}–{upper_limit:.1f} → maintaining mode: {self.D_last_mode_state}' + " | " + (f"Harmatpont {self.outdewpoint:.1f} a sávban {lower_limit:.1f}–{upper_limit:.1f} → "
-							f"üzemmód tartása: {self.D_last_mode_state}"))
-						)
+						if self.TartalyAktual < t_lower:
+							self.D_last_mode_state = 1
+							Domoticz.Debug("Tank temperature low: both devices | Alacsony tartályhőmérséklet: mindkét eszköz")
 
-					# Execution | --- VÉGREHAJTÁS ---
+						elif self.TartalyAktual > t_upper or self.D_last_mode_state == 2:
+							self.D_last_mode_state = 0
+							Domoticz.Debug("Primary device only | Csak elsődleges eszköz")
+
+					# Execution | Végrehajtás
 					if self.D_last_mode_state == 0:
 						self.dhw_1()
+
+					elif self.D_last_mode_state == 1:
+						self.dhw_1(dual=True)
+						self.dhw_2(dual=True)
+
 					else:
 						self.dhw_2()
 
-								# Switching mode (based on 500 W energy threshold, with hysteresis) | --- Váltó mód (500W energetika alapján, hiszterézissel) ---
+				# Switching mode (based on 500 W energy threshold, with hysteresis) | --- Váltó mód (500W energetika alapján, hiszterézissel) ---
 				elif Devices[13].sValue == "110" and not Devices[13].TimedOut:
 					Domoticz.Debug(('BUFFER switching mode (500 W, percentage hysteresis)' + " | " + ("Váltó mód puffer (500W, % hiszterézis)")))
 					power = self.aktual_watt
@@ -5328,8 +5311,8 @@ class BasePlugin:
 						self.D_last_mode_state = 1
 
 					if self.D_last_mode_state == 0:
-						self.dhw_1()
-						self.dhw_2()
+						self.dhw_1(dual=True)
+						self.dhw_2(dual=True)
 					else:
 						self.dhw_2()
 
@@ -5349,8 +5332,8 @@ class BasePlugin:
 						self.D_last_mode_state = 1
 
 					if self.D_last_mode_state == 0:
-						self.dhw_1()
-						self.dhw_2()
+						self.dhw_1(dual=True)
+						self.dhw_2(dual=True)
 					else:
 						self.dhw_2()
 
@@ -5370,8 +5353,8 @@ class BasePlugin:
 						self.D_last_mode_state = 1
 
 					if self.D_last_mode_state == 0:
-						self.dhw_1()
-						self.dhw_2()
+						self.dhw_1(dual=True)
+						self.dhw_2(dual=True)
 					else:
 						self.dhw_2()
 
@@ -5391,8 +5374,8 @@ class BasePlugin:
 						self.D_last_mode_state = 1
 
 					if self.D_last_mode_state == 0:
-						self.dhw_1()
-						self.dhw_2()
+						self.dhw_1(dual=True)
+						self.dhw_2(dual=True)
 					else:
 						self.dhw_2()
 
@@ -5412,8 +5395,8 @@ class BasePlugin:
 						self.D_last_mode_state = 1
 
 					if self.D_last_mode_state == 0:
-						self.dhw_1()
-						self.dhw_2()
+						self.dhw_1(dual=True)
+						self.dhw_2(dual=True)
 					else:
 						self.dhw_2()
 
@@ -5433,8 +5416,8 @@ class BasePlugin:
 						self.D_last_mode_state = 1
 
 					if self.D_last_mode_state == 0:
-						self.dhw_1()
-						self.dhw_2()
+						self.dhw_1(dual=True)
+						self.dhw_2(dual=True)
 					else:
 						self.dhw_2()
 
@@ -5454,8 +5437,8 @@ class BasePlugin:
 						self.D_last_mode_state = 1
 
 					if self.D_last_mode_state == 0:
-						self.dhw_1()
-						self.dhw_2()
+						self.dhw_1(dual=True)
+						self.dhw_2(dual=True)
 					else:
 						self.dhw_2()
 
@@ -5536,7 +5519,7 @@ class BasePlugin:
 				buffer_limit = float(Devices[95].sValue)      # Switching threshold for buffer device 2 | PUFFER 2. készülék kapcsolási határértéke
 				buffer_diff = float(Devices[109].sValue)       # Buffer dual temperature differential | Puffer dual hőmérséklet-különbsége
 				buffer_dualkomp = float(Devices[223].sValue)    # Buffer dew-point compensation | Puffer harmatpont-kompenzációja
-				buffer_hysteresis = float(Devices[18].sValue)  # Hysteresis | Hiszterézis
+				buffer_hysteresis = float(Devices[77].sValue)  # Buffer external hysteresis | Puffer külső hiszterézis
 
 				Domoticz.Debug((f'BUFFER parameters:' + " | " + (f"PUFFER paraméterek:")))
 				Domoticz.Debug((f'    Tank = {self.PufferAktual:.1f} °C' + " | " + (f"    Tartály = {self.PufferAktual:.1f} °C")))
@@ -5651,43 +5634,34 @@ class BasePlugin:
 
 				# Switching mode: outdoor dew point HEATING | Váltó mód: külső harmatpont FŰTÉS
 				elif Devices[104].sValue == "50" and not Devices[104].TimedOut:
-					Domoticz.Debug(('Switching mode based on outdoor dew point (BUFFER, with hysteresis, unmodified)' + " | " + ("Váltó mód külső harmatpont alapján (PUFFER, hiszterézissel, módosítás nélkül)!")))
+					Domoticz.Debug("Switching mode based on outdoor dew point (BUFFER) | Váltó mód külső harmatpont alapján (PUFFER)")
 
-					# Only dew point + compensation + hysteresis matter | Csak dewpoint + kompenzáció + hiszterézis számít
-					Tcorr = self.outtemp + buffer_dualkomp
-
-					upper_limit = Tcorr - buffer_hysteresis     # Dew point >= upper_limit → danger → mode 1 | harmatpont >= upper_limit → veszély → 1
-					lower_limit = Tcorr + buffer_hysteresis     # Dew point <= lower_limit → very dry → mode 2 | harmatpont <= lower_limit → nagyon száraz → 2
+					# Corrected dew point | Korrigált harmatpont
+					lower_limit = min(0.0, self.outdewpoint) + buffer_dualkomp
+					upper_limit = lower_limit + buffer_hysteresis
 
 					Domoticz.Debug(
-						(f'BUFFER mode 50 dew-point check: outdoor temperature={self.outtemp:.1f}, dew point={self.outdewpoint:.1f}, correction={Tcorr:.1f}, lower={lower_limit:.1f}, upper={upper_limit:.1f}' + " | " + (f"PUFFER 50-es mód harmatpont-ellenőrzése: külső hőmérséklet={self.outtemp:.1f}, "
-						f"harmatpont={self.outdewpoint:.1f}, korrekció={Tcorr:.1f}, "
-						f"alsó határ={lower_limit:.1f}, felső határ={upper_limit:.1f}"))
+						f"BUFFER mode 50: outdoor={self.outtemp:.1f}, dewpoint={self.outdewpoint:.1f}, "
+						f"compensation={buffer_dualkomp:.1f}, lower={lower_limit:.1f}, upper={upper_limit:.1f} | "
+						f"PUFFER 50: külső={self.outtemp:.1f}, harmatpont={self.outdewpoint:.1f}, "
+						f"kompenzáció={buffer_dualkomp:.1f}, alsó={lower_limit:.1f}, felső={upper_limit:.1f}"
 					)
 
-					# Decide based only on dew point | --- Csak harmatpont alapján döntünk ---
-					# High dew point → mode 1 (safety mode) | Harmatpont magas → 1 (biztonsági üzem)
-					if self.outdewpoint >= upper_limit:
-						Domoticz.Debug(
-							(f'Dew point {self.outdewpoint:.1f} >= upper limit {upper_limit:.1f} → buffer_1' + " | " + (f"Harmatpont {self.outdewpoint:.1f} >= felső határ {upper_limit:.1f} → buffer_1"))
-						)
-						self.P_last_mode_state = 0
-
-					# Low dew point → mode 2 (favorable conditions) | Harmatpont alacsony → 2 (jó körülmények)
-					elif self.outdewpoint <= lower_limit:
-						Domoticz.Debug(
-							(f'Dew point {self.outdewpoint:.1f} <= lower limit {lower_limit:.1f} → buffer_2' + " | " + (f"Harmatpont {self.outdewpoint:.1f} <= alsó határ {lower_limit:.1f} → buffer_2"))
-						)
+					# Secondary device | Másodlagos eszköz
+					if self.outtemp < lower_limit:
 						self.P_last_mode_state = 1
 
-					# Hysteresis band | Hiszterézis sáv
-					else:
-						Domoticz.Debug(
-							(f'Dew point {self.outdewpoint:.1f} is within hysteresis band ({lower_limit:.1f}–{upper_limit:.1f}); maintaining mode: {self.P_last_mode_state}' + " | " + (f"Harmatpont {self.outdewpoint:.1f} a hiszterézis tartományban "
-							f"({lower_limit:.1f}–{upper_limit:.1f}) → tartjuk: {self.P_last_mode_state}"))
-						)
+					# Primary device | Elsődleges eszköz
+					elif self.outtemp > upper_limit:
+						self.P_last_mode_state = 0
 
-					# Execution | --- Végrehajtás ---
+					# Retain state within hysteresis band | Állapot megtartása a hiszterézissávban
+					Domoticz.Debug(
+						f"BUFFER selected mode: {self.P_last_mode_state} | "
+						f"PUFFER kiválasztott mód: {self.P_last_mode_state}"
+					)
+
+					# Execution | Végrehajtás
 					if self.P_last_mode_state == 0:
 						self.buffer_1()
 					else:
@@ -5739,8 +5713,8 @@ class BasePlugin:
 					if self.P_last_mode_state == 0:
 						self.buffer_1()
 					else:
-						self.buffer_1()
-						self.buffer_2()
+						self.buffer_1(dual=True)
+						self.buffer_2(dual=True)
 
 				# Dual mode: outdoor temperature HEATING | Dual mód: külső hőmérséklet FŰTÉS
 				elif Devices[104].sValue == "70" and not Devices[104].TimedOut:
@@ -5784,151 +5758,126 @@ class BasePlugin:
 					if self.P_last_mode_state == 0:
 						self.buffer_1()
 					else:
-						self.buffer_1()
-						self.buffer_2()
+						self.buffer_1(dual=True)
+						self.buffer_2(dual=True)
 
 				# Dual mode: outdoor dew point HEATING | Dual mód: külső harmatpont FŰTÉS
 				elif Devices[104].sValue == "80" and not Devices[104].TimedOut:
-					Domoticz.Debug(('Dual mode based on outdoor dew point (BUFFER)' + " | " + ("Dual mód külső harmatpont alapján (PUFFER)!")))
+					Domoticz.Debug("Dual mode based on outdoor dew point (BUFFER) | Dual mód külső harmatpont alapján (PUFFER)")
 
-					# Only dew point + compensation + hysteresis matter | Csak dewpoint + kompenzáció + hiszterézis számít
-					Tcorr = self.outtemp + buffer_dualkomp
-
-					upper_limit = Tcorr - buffer_hysteresis     # Dew point >= upper_limit → danger → mode 1 | harmatpont >= upper_limit → veszély → 1
-					lower_limit = Tcorr + buffer_hysteresis     # Dew point <= lower_limit → very dry → mode 2 | harmatpont <= lower_limit → nagyon száraz → 2
+					# Corrected dew point | Korrigált harmatpont
+					lower_limit = min(0.0, self.outdewpoint) + buffer_dualkomp
+					upper_limit = lower_limit + buffer_hysteresis
 
 					Domoticz.Debug(
-						(f'BUFFER mode 50 dew-point check: outdoor temperature={self.outtemp:.1f}, dew point={self.outdewpoint:.1f}, correction={Tcorr:.1f}, lower={lower_limit:.1f}, upper={upper_limit:.1f}' + " | " + (f"PUFFER 50-es mód harmatpont-ellenőrzése: külső hőmérséklet={self.outtemp:.1f}, "
-						f"harmatpont={self.outdewpoint:.1f}, korrekció={Tcorr:.1f}, "
-						f"alsó határ={lower_limit:.1f}, felső határ={upper_limit:.1f}"))
+						f"BUFFER mode 80: outdoor={self.outtemp:.1f}, dewpoint={self.outdewpoint:.1f}, "
+						f"compensation={buffer_dualkomp:.1f}, lower={lower_limit:.1f}, upper={upper_limit:.1f} | "
+						f"PUFFER 80: külső={self.outtemp:.1f}, harmatpont={self.outdewpoint:.1f}, "
+						f"kompenzáció={buffer_dualkomp:.1f}, alsó={lower_limit:.1f}, felső={upper_limit:.1f}"
 					)
 
-					# Decide based only on dew point | --- Csak harmatpont alapján döntünk ---
-					# High dew point → mode 1 (safety mode) | Harmatpont magas → 1 (biztonsági üzem)
-					if self.outdewpoint >= upper_limit:
-						Domoticz.Debug(
-							(f'Dew point {self.outdewpoint:.1f} >= upper limit {upper_limit:.1f} → buffer_1' + " | " + (f"Harmatpont {self.outdewpoint:.1f} >= felső határ {upper_limit:.1f} → buffer_1"))
-						)
-						self.P_last_mode_state = 0
-
-					# Low dew point → mode 2 (favorable conditions) | Harmatpont alacsony → 2 (jó körülmények)
-					elif self.outdewpoint <= lower_limit:
-						Domoticz.Debug(
-							(f'Dew point {self.outdewpoint:.1f} <= lower limit {lower_limit:.1f} → dual mode' + " | " + (f"Harmatpont {self.outdewpoint:.1f} <= alsó határ {lower_limit:.1f} → dual"))
-						)
+					# Dual mode | Mindkét eszköz
+					if self.outtemp < lower_limit:
 						self.P_last_mode_state = 1
 
-					# Hysteresis band | Hiszterézis sáv
-					else:
-						Domoticz.Debug(
-							(f'Dew point {self.outdewpoint:.1f} is within hysteresis band ({lower_limit:.1f}–{upper_limit:.1f}); maintaining mode: {self.P_last_mode_state}' + " | " + (f"Harmatpont {self.outdewpoint:.1f} a hiszterézis tartományban "
-							f"({lower_limit:.1f}–{upper_limit:.1f}) → tartjuk: {self.P_last_mode_state}"))
-						)
+					# Primary device | Elsődleges eszköz
+					elif self.outtemp > upper_limit:
+						self.P_last_mode_state = 0
 
-					# Execution | --- VÉGREHAJTÁS ---
+					# Retain state within hysteresis band | Állapot megtartása a hiszterézissávban
+					Domoticz.Debug(
+						f"BUFFER selected mode: {self.P_last_mode_state} | "
+						f"PUFFER kiválasztott mód: {self.P_last_mode_state}"
+					)
+
+					# Execution | Végrehajtás
 					if self.P_last_mode_state == 0:
 						self.buffer_1()
 					else:
-						self.buffer_1()
-						self.buffer_2()
+						self.buffer_1(dual=True)
+						self.buffer_2(dual=True)
 
-				# Saver mode: temperature + outdoor temperature HEATING | Saver mód: hőmérséklet + külsőhőmérséklet FŰTÉS
+				# Saver mode: tank temperature + outdoor temperature HEATING | Saver mód: tartályhőmérséklet + külső hőmérséklet FŰTÉS
 				elif Devices[104].sValue == "90" and not Devices[104].TimedOut:
-					Domoticz.Debug(('Saver mode based on tank temperature and outdoor temperature (BUFFER)' + " | " + ("Saver mód tartályhőmérséklet + külső hőmérséklet alapján (PUFFER)!")))
+					Domoticz.Debug("Saver mode based on tank temperature and outdoor temperature (BUFFER) | Saver mód tartályhőmérséklet és külső hőmérséklet alapján (PUFFER)")
 
-					# Tank hysteresis thresholds | --- Tartály hiszterézis határok ---
-					t_lower = self.P_celhomerseklet - buffer_diff - buffer_hysteresis	# Below this → cold → mode 2 requested | ez alatt → hideg → igény a 2-es módra
-					t_upper = self.P_celhomerseklet - buffer_diff + buffer_hysteresis	# Above this → warm enough → mode 1 | ez felett → elég meleg → 1-es mód
+					# Tank temperature thresholds | Tartályhőmérséklet határok
+					t_lower = self.P_celhomerseklet - buffer_diff - buffer_hysteresis
+					t_upper = self.P_celhomerseklet - buffer_diff + buffer_hysteresis
 
-					# Outdoor temperature hysteresis thresholds | --- Külső hőmérséklet hiszterézis határok ---
-					o_lower = buffer_limit - buffer_hysteresis	# Below this → cold outdoors → mode 2 permitted | ez alatt → kint is hideg → engedi 2-es módot
-					o_upper = buffer_limit + buffer_hysteresis	# Above this → too warm outdoors → return to mode 1 | ez felett → kint túl meleg → vissza 1-esre
+					# Outdoor temperature thresholds | Külső hőmérsékleti határok
+					o_lower = buffer_limit - buffer_hysteresis
+					o_upper = buffer_limit + buffer_hysteresis
 
-					Domoticz.Debug(
-						(f'DEBUG: tank={self.PufferAktual:.1f}, tank lower={t_lower:.1f}, tank upper={t_upper:.1f}, outdoor temperature={self.outtemp:.1f}, outdoor lower={o_lower:.1f}, outdoor upper={o_upper:.1f}' + " | " + (f"DEBUG: Tartaly={self.PufferAktual:.1f}, "
-						f"t_lower={t_lower:.1f}, t_upper={t_upper:.1f}, "
-						f"outtemp={self.outtemp:.1f}, o_lower={o_lower:.1f}, o_upper={o_upper:.1f}"))
-					)
+					# 0 = primary, 1 = dual, 2 = secondary
+					# 0 = elsődleges, 1 = mindkettő, 2 = másodlagos
 
-					# Determine operating mode | --- Üzemmód meghatározása ---
-					# 0 = buffer_1 (normal) | 0 = buffer_1 (normál)
-					# 1 = buffer_2 (saver + auxiliary) | 1 = buffer_2 (takarékos + kiegészítő)
+					if self.outtemp < o_lower:
+						self.P_last_mode_state = 2
+						Domoticz.Debug("Outdoor temperature too low: secondary device only | Alacsony külső hőmérséklet: csak másodlagos eszköz")
 
-					# Conditions for mode 2: tank cold AND outdoor conditions permit | Feltételek a 2-es módra: tartály hideg ÉS kint engedi
-					if self.PufferAktual < t_lower and self.outtemp < o_lower:
-						Domoticz.Debug(
-							(f'Tank cold ({self.PufferAktual:.1f} < {t_lower:.1f}) AND outside cold ({self.outtemp:.1f} < {o_lower:.1f}) → buffer_2' + " | " + (f"Tartály hideg ({self.PufferAktual:.1f} < {t_lower:.1f}) "
-							f"ÉS kint hideg ({self.outtemp:.1f} < {o_lower:.1f}) → buffer_2"))
-						)
-						self.P_last_mode_state = 1
+					elif self.P_last_mode_state == 2 and self.outtemp <= o_upper:
+						Domoticz.Debug("Outdoor hysteresis: secondary device only | Külső hiszterézis: csak másodlagos eszköz")
 
-					# Condition to revert → tank sufficiently warm (outdoor temperature ignored) | Feltétel a visszaállásra → elég meleg tartály (külsőt ilyenkor nem vesszük figyelembe)
-					elif self.PufferAktual > t_upper:
-						Domoticz.Debug(
-							(f'Tank sufficiently warm ({self.PufferAktual:.1f} > {t_upper:.1f}) → buffer_1' + " | " + (f"Tartály elég meleg ({self.PufferAktual:.1f} > {t_upper:.1f}) → buffer_1"))
-						)
-						self.P_last_mode_state = 0
-
-					# Hysteresis range → NO switching | Hiszterézis tartomány → NINCS váltás
 					else:
-						Domoticz.Debug(
-							(f'Within hysteresis band → maintaining mode: {self.P_last_mode_state}' + " | " + (f"Hiszterézis tartományban → tartjuk: {self.P_last_mode_state}"))
-						)
+						if self.PufferAktual < t_lower:
+							self.P_last_mode_state = 1
+							Domoticz.Debug("Buffer temperature low: both devices | Alacsony pufferhőmérséklet: mindkét eszköz")
 
-					# Execution | --- VÉGREHAJTÁS ---
+						elif self.PufferAktual > t_upper or self.P_last_mode_state == 2:
+							self.P_last_mode_state = 0
+							Domoticz.Debug("Primary device only | Csak elsődleges eszköz")
+
+					# Execution | Végrehajtás
 					if self.P_last_mode_state == 0:
 						self.buffer_1()
+
+					elif self.P_last_mode_state == 1:
+						self.buffer_1(dual=True)
+						self.buffer_2(dual=True)
+
 					else:
 						self.buffer_2()
 
-				# Saver mode: hőmérséklet + outdoor dew point HEATING | Saver mód: hőmérséklet + külső harmatpont FŰTÉS
+				# Saver mode: tank temperature + outdoor dew point | Saver mód: tartályhőmérséklet + külső harmatpont
 				elif Devices[104].sValue == "100" and not Devices[104].TimedOut:
-					Domoticz.Debug(('Saver mode (BUFFER): switch if source 1 would freeze due to dew-point conditions' + " | " + ("Saver mód (PUFFER): váltás, ha az 1-es lefagyna a harmattól!")))
+					Domoticz.Debug("Saver mode based on tank temperature and outdoor dew point (BUFFER) | Saver mód tartályhőmérséklet és külső harmatpont alapján (PUFFER)")
 
-					# Adjusted outdoor temperature | --- Korrigált külső hőmérséklet ---
-					Tcorr = self.outtemp + buffer_dualkomp
+					# Tank temperature thresholds | Tartályhőmérséklet határok
+					t_lower = self.P_celhomerseklet - buffer_diff - buffer_hysteresis
+					t_upper = self.P_celhomerseklet - buffer_diff + buffer_hysteresis
 
-					# Dew point hysteresis thresholds | --- Harmatpont hiszterézis határok ---
-					# Freezing risk occurs when dewpoint ≥ Tcorr | fagyveszély akkor van, ha dewpoint ≥ Tcorr
-					upper_limit = Tcorr			# Above this → danger → switch to mode 2 | fölötte → veszély → 2-re váltás
-					lower_limit = Tcorr - buffer_hysteresis	# Below this → safe → return to mode 1 | alatta → biztonság → vissza 1-re
+					# Icing thresholds | Jegesedési határok
+					o_lower = min(0.0, self.outdewpoint) + buffer_dualkomp
+					o_upper = o_lower + buffer_hysteresis
 
-					Domoticz.Debug(
-						(f'DEBUG: dew point={self.outdewpoint:.1f}, correction={Tcorr:.1f}, lower={lower_limit:.1f}, upper={upper_limit:.1f}' + " | " + (f"DEBUG: harmatpont={self.outdewpoint:.1f}, korrekció={Tcorr:.1f}, "
-						f"alsó határ={lower_limit:.1f}, felső határ={upper_limit:.1f}"))
-					)
+					# 0 = primary, 1 = dual, 2 = secondary
+					# 0 = elsődleges, 1 = mindkettő, 2 = másodlagos
 
-					# Operating mode state | --- Üzemmód állapota ---
-					# 0 = buffer_1 (base) | 0 = buffer_1 (alap)
-					# 1 = buffer_2 (safety / auxiliary) | 1 = buffer_2 (biztonsági / kiegészítő)
-					# THE ONLY REASON TO SWITCH: mode 1 would freeze! | A VÁLTÁS EGYETLEN OKA: az 1-es lefagyna!
+					if self.outtemp <= o_lower:
+						self.P_last_mode_state = 2
+						Domoticz.Debug("Icing risk: secondary device only | Jegesedési kockázat: csak másodlagos eszköz")
 
-					# → Freezing risk: mode 1 is NOT safe → must switch to mode 2 | → Fagyveszély: az 1-es üzem NEM biztonságos → kötelező váltás 2-re
-					if self.outdewpoint >= upper_limit:
-						Domoticz.Debug(
-							(f'Dew point {self.outdewpoint:.1f} >= critical limit {upper_limit:.1f} → source 1 would freeze → buffer_2' + " | " + (f"Harmatpont {self.outdewpoint:.1f} >= kritikus határ {upper_limit:.1f} → "
-							f"1-es lefagyna → buffer_2"))
-						)
-						self.P_last_mode_state = 1
+					elif self.P_last_mode_state == 2 and self.outtemp <= o_upper:
+						Domoticz.Debug("Outdoor hysteresis: secondary device only | Külső hiszterézis: csak másodlagos eszköz")
 
-					# → Safe: mode 1 can be used again → return to mode 1 | → Biztonság: az 1-es üzem újra használható → vissza 1-re
-					elif self.outdewpoint <= lower_limit:
-						Domoticz.Debug(
-							(f'Dew point {self.outdewpoint:.1f} <= safety limit {lower_limit:.1f} → source 1 safe again → buffer_1' + " | " + (f"Harmatpont {self.outdewpoint:.1f} <= biztonsági határ {lower_limit:.1f} → "
-							f"1-es újra biztonságos → buffer_1"))
-						)
-						self.P_last_mode_state = 0
-
-					# → Hysteresis range | → Hiszterézis tartomány
 					else:
-						Domoticz.Debug(
-							(f'Dew point {self.outdewpoint:.1f} within {lower_limit:.1f}–{upper_limit:.1f} → maintaining mode: {self.P_last_mode_state}' + " | " + (f"Harmatpont {self.outdewpoint:.1f} a sávban {lower_limit:.1f}–{upper_limit:.1f} → "
-							f"üzemmód tartása: {self.P_last_mode_state}"))
-						)
+						if self.PufferAktual < t_lower:
+							self.P_last_mode_state = 1
+							Domoticz.Debug("Buffer temperature low: both devices | Alacsony pufferhőmérséklet: mindkét eszköz")
 
-					# Execution | --- VÉGREHAJTÁS ---
+						elif self.PufferAktual > t_upper or self.P_last_mode_state == 2:
+							self.P_last_mode_state = 0
+							Domoticz.Debug("Primary device only | Csak elsődleges eszköz")
+
+					# Execution | Végrehajtás
 					if self.P_last_mode_state == 0:
 						self.buffer_1()
+
+					elif self.P_last_mode_state == 1:
+						self.buffer_1(dual=True)
+						self.buffer_2(dual=True)
+
 					else:
 						self.buffer_2()
 
@@ -6088,8 +6037,8 @@ class BasePlugin:
 						self.P_last_mode_state = 1
 
 					if self.P_last_mode_state == 0:
-						self.buffer_1()
-						self.buffer_2()
+						self.buffer_1(dual=True)
+						self.buffer_2(dual=True)
 					else:
 						self.buffer_2()
 
@@ -6109,8 +6058,8 @@ class BasePlugin:
 						self.P_last_mode_state = 1
 
 					if self.P_last_mode_state == 0:
-						self.buffer_1()
-						self.buffer_2()
+						self.buffer_1(dual=True)
+						self.buffer_2(dual=True)
 					else:
 						self.buffer_2()
 
@@ -6130,8 +6079,8 @@ class BasePlugin:
 						self.P_last_mode_state = 1
 
 					if self.P_last_mode_state == 0:
-						self.buffer_1()
-						self.buffer_2()
+						self.buffer_1(dual=True)
+						self.buffer_2(dual=True)
 					else:
 						self.buffer_2()
 
@@ -6151,8 +6100,8 @@ class BasePlugin:
 						self.P_last_mode_state = 1
 
 					if self.P_last_mode_state == 0:
-						self.buffer_1()
-						self.buffer_2()
+						self.buffer_1(dual=True)
+						self.buffer_2(dual=True)
 					else:
 						self.buffer_2()
 
@@ -6172,8 +6121,8 @@ class BasePlugin:
 						self.P_last_mode_state = 1
 
 					if self.P_last_mode_state == 0:
-						self.buffer_1()
-						self.buffer_2()
+						self.buffer_1(dual=True)
+						self.buffer_2(dual=True)
 					else:
 						self.buffer_2()
 
@@ -6193,8 +6142,8 @@ class BasePlugin:
 						self.P_last_mode_state = 1
 
 					if self.P_last_mode_state == 0:
-						self.buffer_1()
-						self.buffer_2()
+						self.buffer_1(dual=True)
+						self.buffer_2(dual=True)
 					else:
 						self.buffer_2()
 
@@ -6214,8 +6163,8 @@ class BasePlugin:
 						self.P_last_mode_state = 1
 
 					if self.P_last_mode_state == 0:
-						self.buffer_1()
-						self.buffer_2()
+						self.buffer_1(dual=True)
+						self.buffer_2(dual=True)
 					else:
 						self.buffer_2()
 
@@ -6235,7 +6184,7 @@ class BasePlugin:
 				buffer_limit = float(Devices[226].sValue)      # Switching threshold for buffer device 2 | PUFFER 2. készülék kapcsolási határértéke
 				buffer_diff = float(Devices[109].sValue)       # Buffer dual temperature differential | Puffer dual hőmérséklet-különbsége
 				buffer_dualkomp = float(Devices[223].sValue)    # Buffer dew-point compensation | Puffer harmatpont-kompenzációja
-				buffer_hysteresis = float(Devices[18].sValue)  # Hysteresis | Hiszterézis
+				buffer_hysteresis = float(Devices[77].sValue)  # Buffer external hysteresis | Puffer külső hiszterézis
 
 				Domoticz.Debug((f'BUFFER parameters:' + " | " + (f"PUFFER paraméterek:")))
 				Domoticz.Debug((f'    Tank = {self.PufferAktual:.1f} °C' + " | " + (f"    Tartály = {self.PufferAktual:.1f} °C")))
@@ -6352,8 +6301,8 @@ class BasePlugin:
 					if self.P_last_mode_state == 0:
 						self.buffer_1()
 					else:
-						self.buffer_1()
-						self.buffer_2()
+						self.buffer_1(dual=True)
+						self.buffer_2(dual=True)
 
 				# Dual mode: outdoor temperature (COOLING) | Dual mód: külső hőmérséklet (HŰTÉS)
 				elif Devices[224].sValue == "60" and not Devices[224].TimedOut:
@@ -6370,8 +6319,8 @@ class BasePlugin:
 					if self.P_last_mode_state == 0:
 						self.buffer_1()
 					else:
-						self.buffer_1()
-						self.buffer_2()
+						self.buffer_1(dual=True)
+						self.buffer_2(dual=True)
 
 				# Switching mode (based on 500 W energy threshold, with hysteresis) | --- Váltó mód (500W energetika alapján, hiszterézissel) ---
 				elif Devices[224].sValue == "70" and not Devices[224].TimedOut:
@@ -6529,8 +6478,8 @@ class BasePlugin:
 						self.P_last_mode_state = 1
 
 					if self.P_last_mode_state == 0:
-						self.buffer_1()
-						self.buffer_2()
+						self.buffer_1(dual=True)
+						self.buffer_2(dual=True)
 					else:
 						self.buffer_2()
 
@@ -6550,8 +6499,8 @@ class BasePlugin:
 						self.P_last_mode_state = 1
 
 					if self.P_last_mode_state == 0:
-						self.buffer_1()
-						self.buffer_2()
+						self.buffer_1(dual=True)
+						self.buffer_2(dual=True)
 					else:
 						self.buffer_2()
 
@@ -6571,8 +6520,8 @@ class BasePlugin:
 						self.P_last_mode_state = 1
 
 					if self.P_last_mode_state == 0:
-						self.buffer_1()
-						self.buffer_2()
+						self.buffer_1(dual=True)
+						self.buffer_2(dual=True)
 					else:
 						self.buffer_2()
 
@@ -6592,8 +6541,8 @@ class BasePlugin:
 						self.P_last_mode_state = 1
 
 					if self.P_last_mode_state == 0:
-						self.buffer_1()
-						self.buffer_2()
+						self.buffer_1(dual=True)
+						self.buffer_2(dual=True)
 					else:
 						self.buffer_2()
 
@@ -6613,8 +6562,8 @@ class BasePlugin:
 						self.P_last_mode_state = 1
 
 					if self.P_last_mode_state == 0:
-						self.buffer_1()
-						self.buffer_2()
+						self.buffer_1(dual=True)
+						self.buffer_2(dual=True)
 					else:
 						self.buffer_2()
 
@@ -6634,8 +6583,8 @@ class BasePlugin:
 						self.P_last_mode_state = 1
 
 					if self.P_last_mode_state == 0:
-						self.buffer_1()
-						self.buffer_2()
+						self.buffer_1(dual=True)
+						self.buffer_2(dual=True)
 					else:
 						self.buffer_2()
 
@@ -6655,8 +6604,8 @@ class BasePlugin:
 						self.P_last_mode_state = 1
 
 					if self.P_last_mode_state == 0:
-						self.buffer_1()
-						self.buffer_2()
+						self.buffer_1(dual=True)
+						self.buffer_2(dual=True)
 					else:
 						self.buffer_2()
 
@@ -8309,11 +8258,12 @@ class BasePlugin:
 		Domoticz.Debug(f"[DISINFECTION] END: complete={self.disinfection_complete}, DHW_target={self.M_celhomerseklet} | [FERTŐTLENÍTÉS] VÉGE: teljesítve={self.disinfection_complete}, HMV_cél={self.M_celhomerseklet}")
 
 
-	def buffer_1(self) :
-		
-		self.switchMasodlagos_P_F(False)
-		self.switchMasodlagos_P_H(False)
-		self.switchMasodlagos_PE(False)
+	def buffer_1(self, dual=False) :
+
+		if not dual:
+			self.switchMasodlagos_P_F(False)
+			self.switchMasodlagos_P_H(False)
+			self.switchMasodlagos_PE(False)
 
 		Domoticz.Debug(f"Mode (Devices[2]) = {Devices[2].sValue} | Üzemmód (Devices[2]) = {Devices[2].sValue}")
 		Domoticz.Debug(f"Current buffer temperature = {self.PufferAktual:.1f} °C | Aktuális pufferhőmérséklet = {self.PufferAktual:.1f} °C")
@@ -8362,7 +8312,7 @@ class BasePlugin:
 				self.switchElsodleges_PE(False)
 				self.PufferLast = False
 		else :
-			if self.PufferAktual > self.P_celhomerseklet - self.P_hiszterezis :
+			if self.PufferAktual > self.P_celhomerseklet + self.P_hiszterezis :
 				Domoticz.Debug(('Buffer above target minus hysteresis: switch on primary source | ' + "Melegebb mint a cél - hiszterezis a puffer elsődleges bekapcsolás!"))
 				self.switchElsodleges_PE(False)
 				self.dhw_timer()
@@ -8380,11 +8330,12 @@ class BasePlugin:
 				self.switchElsodleges_PE(False)
 				self.PufferLast = False
 
-	def buffer_2(self) :
-		
-		self.switchElsodleges_P_F(False)
-		self.switchElsodleges_P_H(False)
-		self.switchElsodleges_PE(False)
+	def buffer_2(self, dual=False) :
+
+		if not dual:
+			self.switchElsodleges_P_F(False)
+			self.switchElsodleges_P_H(False)
+			self.switchElsodleges_PE(False)
 
 		if Devices[58].sValue == "10" :
 			if self.PufferAktual < self.P_celhomerseklet - self.P_hiszterezis :
@@ -8422,7 +8373,7 @@ class BasePlugin:
 				self.PufferLast = False
 
 		else :
-			if self.PufferAktual > self.P_celhomerseklet - self.P_hiszterezis :
+			if self.PufferAktual > self.P_celhomerseklet + self.P_hiszterezis :
 				Domoticz.Debug(('Buffer above target with hysteresis: switch on secondary source | ' + "Melegebb mint a cél – hiszterézis, puffer másodlagos bekapcsolás"))
 				self.switchMasodlagos_PE(False)
 				self.dhw_timer()
@@ -8441,7 +8392,7 @@ class BasePlugin:
 				self.PufferLast = False
 
 
-	def dhw_1(self) :
+	def dhw_1(self, dual=False):
 		Domoticz.Debug(('Starting dhw_1 | ' + "dhw_1 indul"))
 
 		Domoticz.Debug("Current tank temperature = {0} | TartalyAktual = {0}".format(self.TartalyAktual))
@@ -8464,8 +8415,9 @@ class BasePlugin:
 		Domoticz.Debug("Tank limit (Dev115) = {0} | Tartályhatár (Dev115) = {0}".format(Devices[115].sValue))
 
 
-		self.switchMasodlagos_M(False)
-		self.switchMasodlagos_E(False)
+		if not dual:
+			self.switchMasodlagos_M(False)
+			self.switchMasodlagos_E(False)
 
 		hiszt = float(Devices[15].sValue)
 		out_set = float(Devices[35].sValue)
@@ -8522,7 +8474,7 @@ class BasePlugin:
 			self.TartalyLast = False
 
 
-	def dhw_2(self) :
+	def dhw_2(self, dual=False) :
 		Domoticz.Debug(('Starting dhw_2 | ' + "dhw_2 indul"))
 
 		Domoticz.Debug("Current tank temperature = {0} | TartalyAktual = {0}".format(self.TartalyAktual))
@@ -8545,8 +8497,9 @@ class BasePlugin:
 		Domoticz.Debug("Tank limit (Dev116) = {0} | Tartályhatár (Dev116) = {0}".format(Devices[116].sValue))
 
 
-		self.switchMasodlagos_M(False)
-		self.switchMasodlagos_E(False)
+		if not dual:
+			self.switchElsodleges_M(False)
+			self.switchElsodleges_E(False)
 
 		hiszt = float(Devices[15].sValue)
 		out_set = float(Devices[36].sValue)
@@ -9979,7 +9932,7 @@ class BasePlugin:
 				Domoticz.Debug('Switching mode (based on outdoor dew point, dew-gap and hysteresis) | Váltó mód (külső harmatpont alapján, dew-gap és hiszterézis)')
 
 				# Calculate dew-point gap | Harmatpont-különbség kiszámítása
-				dew_gap = self.outtemp - self.outdewpoint
+				dew_gap = self.outtemp - min(0.0, self.outdewpoint)
 
 				SAFE = outdewpointkomp		# May be negative or positive | Lehet negatív vagy pozitív
 				HYST = outhiszt			# Hysteresis | Hiszterézis
@@ -10128,44 +10081,46 @@ class BasePlugin:
 						self.switchMasodlagos_F(False)
 					
 
-			# 80: Dual mode (based on outdoor dew point, with hysteresis) | 80: Dual mód (külső harmatpont alapján, hiszterézissel)
+			# 80: Dual mode (based on outdoor icing risk, with hysteresis) | 80: Dual mód (külső jegesedési kockázat alapján, hiszterézissel)
 			elif mode == "80":
-				Domoticz.Debug('Dual mode (based on outdoor dew point, with hysteresis) | Dual mód (külső harmatpont alapján, hiszterézissel)')
+				Domoticz.Debug("Dual mode based on outdoor icing risk | Dual mód külső jegesedési kockázat alapján")
 
-				# Calculate dew-point gap | Harmatpont-különbség kiszámítása
-				dew_gap = self.outtemp - self.outdewpoint
+				# Calculate icing gap | Jegesedési különbség kiszámítása
+				dew_gap = self.outtemp - min(0.0, self.outdewpoint)
 
-				SAFE = outdewpointkomp		# May be negative or positive | Lehet negatív vagy pozitív
+				SAFE = outdewpointkomp		# Dew point compensation | Harmatpont-kompenzáció
 				HYST = outhiszt			# Hysteresis | Hiszterézis
 
 				Domoticz.Debug(f"Outdoor temperature: {self.outtemp:.1f}°C | Külső hőmérséklet: {self.outtemp:.1f}°C")
 				Domoticz.Debug(f"Outdoor dew point: {self.outdewpoint:.1f}°C | Külső harmatpont: {self.outdewpoint:.1f}°C")
-				Domoticz.Debug(f"Dew-point gap (temperature minus dew point): {dew_gap:.1f}°C | Harmatpont-különbség (hőmérséklet mínusz harmatpont): {dew_gap:.1f}°C")
-				Domoticz.Debug(f"Safety threshold (outdewpointkomp): {SAFE:.1f}°C | Biztonsági határ (outdewpointkomp): {SAFE:.1f}°C")
-				Domoticz.Debug(f"Hysteresis (outhiszt): {HYST:.1f}°C | Hiszterézis (outhiszt): {HYST:.1f}°C")
+				Domoticz.Debug(f"Icing gap: {dew_gap:.1f}°C | Jegesedési különbség: {dew_gap:.1f}°C")
+				Domoticz.Debug(f"Dew point compensation: {SAFE:.1f}°C | Harmatpont-kompenzáció: {SAFE:.1f}°C")
+				Domoticz.Debug(f"Hysteresis: {HYST:.1f}°C | Hiszterézis: {HYST:.1f}°C")
 
 				# MODE SWITCHING | ÜZEMMÓDVÁLTÁS
-				# 1 = Primary (heat pump) | 1 = Elsődleges (hőszivattyú)
-				# 2 = Secondary (boiler) | 2 = Másodlagos (kazán)
+				# 1 = Primary device only | 1 = Csak elsődleges eszköz
+				# 2 = Both devices | 2 = Mindkét eszköz
 
-				# Freeze risk: dew-point gap too small, switch to secondary | Fagyveszély: túl kicsi harmatpont-különbség, váltás másodlagosra
+				# Icing risk: enable both devices | Jegesedési kockázat: mindkét eszköz engedélyezése
 				if dew_gap < SAFE:
 					Domoticz.Debug(
-						("Dew-point gap below safe threshold: secondary mode; heat pump disabled | " + (f"Dew-gap {dew_gap:.1f}°C < SAFE {SAFE:.1f}°C → Másodlagos mód (HP tilt)"))
+						f"Icing risk ({dew_gap:.1f} < {SAFE:.1f}): both devices enabled | "
+						f"Jegesedési kockázat ({dew_gap:.1f} < {SAFE:.1f}): mindkét eszköz engedélyezve"
 					)
 					self.F_last_mode_state = 2
 
-				# Safe range: enable heat pump again | Biztonságos tartomány: újra engedélyezzük a hőszivattyút
+				# Safe range: primary device only | Biztonságos tartomány: csak elsődleges eszköz
 				elif dew_gap > SAFE + HYST:
 					Domoticz.Debug(
-						("Dew-point gap above safe threshold plus hysteresis: primary mode | " + (f"Dew-gap {dew_gap:.1f}°C > SAFE+HYST {SAFE + HYST:.1f}°C → Elsődleges mód"))
+						f"Safe range ({dew_gap:.1f} > {SAFE + HYST:.1f}): primary device only | "
+						f"Biztonságos tartomány ({dew_gap:.1f} > {SAFE + HYST:.1f}): csak elsődleges eszköz"
 					)
 					self.F_last_mode_state = 1
 
 				else:
 					Domoticz.Debug(
-						("Dew-point gap within hysteresis band: retain current mode | " + (f"Dew-gap {dew_gap:.1f}°C a sávban ({SAFE:.1f}–{SAFE + HYST:.1f}) → "
-						f"tartjuk a(z) {self.F_last_mode_state} módot"))
+						f"Icing gap within hysteresis band ({SAFE:.1f}–{SAFE + HYST:.1f}): retain mode {self.F_last_mode_state} | "
+						f"Jegesedési különbség a hiszterézissávban ({SAFE:.1f}–{SAFE + HYST:.1f}): a(z) {self.F_last_mode_state} mód megtartása"
 					)
 
 				# SWITCHING | KAPCSOLÁS
@@ -10234,7 +10189,7 @@ class BasePlugin:
 				lower_int = target_switch - dualhiszt
 
 				# Corrected outdoor dew point (Device 221) | Korrigált kültéri harmatpont (221-es eszköz)
-				dewpoint_limit = self.outdewpoint + outdewpointkomp
+				dewpoint_limit = min(0.0, self.outdewpoint) + outdewpointkomp
 
 				# Outdoor hysteresis thresholds | Külső hiszterézishatárok
 				upper_out = dewpoint_limit + outhiszt
